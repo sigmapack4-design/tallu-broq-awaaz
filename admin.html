@@ -368,12 +368,32 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let token = localStorage.getItem("tbka-admin") || "";
 let meUser = localStorage.getItem("tbka-user") || "";
+const SESSION_MS = 24 * 60 * 60 * 1000; /* admin session expires after 24 hours */
+function saveSession() {
+  localStorage.setItem("tbka-admin", token);
+  localStorage.setItem("tbka-user", meUser);
+  localStorage.setItem("tbka-admin-ts", String(Date.now()));
+}
+function clearSession() {
+  clearSession(); localStorage.removeItem("tbka-admin-ts");
+}
+function sessionExpired() {
+  if (!token) return false;
+  const ts = Number(localStorage.getItem("tbka-admin-ts") || 0);
+  return !ts || (Date.now() - ts > SESSION_MS);
+}
+if (sessionExpired()) { token = ""; meUser = ""; clearSession(); }
 let photoData = null, logoData = null;
 let POSTS = [], LOG = [], ANA = null, anaTimer = null;
 
 function msg(el, kind, text) { el.className = "msg " + kind; el.textContent = text; }
 
 async function api(payload) {
+  if (payload.action !== "login" && sessionExpired()) {
+    token = ""; meUser = ""; clearSession();
+    $("panel").hidden = true; $("loginCard").hidden = false;
+    return { ok: false, error: "Session expired after 24 hours — please log in again" };
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
   try {
@@ -389,9 +409,9 @@ async function api(payload) {
 
 function forceRelogin() {
   token = ""; meUser = "";
-  localStorage.removeItem("tbka-admin"); localStorage.removeItem("tbka-user");
+  clearSession();
   $("panel").hidden = true; $("loginCard").hidden = false;
-  msg($("loginMsg"), "bad", "Your session was from the old system and no longer matches — please log in again (username: admin)");
+  msg($("loginMsg"), "bad", "Your saved session is no longer valid — please log in again");
 }
 
 function compressImage(file) {
@@ -451,8 +471,7 @@ async function doLogin() {
     const j = await api({ action: "login", user: $("lu").value.trim(), password: $("pw").value });
     if (j.ok) {
       token = j.token; meUser = j.user;
-      localStorage.setItem("tbka-admin", token);
-      localStorage.setItem("tbka-user", meUser);
+      saveSession();
       showPanel();
     } else msg(m, "bad", "❌ " + (j.error || "Login failed"));
   } catch (e) { msg(m, "bad", "❌ Could not reach the server"); }
@@ -461,7 +480,7 @@ $("loginBtn").addEventListener("click", doLogin);
 $("pw").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 $("logoutBtn").addEventListener("click", () => {
   token = ""; meUser = "";
-  localStorage.removeItem("tbka-admin"); localStorage.removeItem("tbka-user");
+  clearSession();
   if (anaTimer) { clearInterval(anaTimer); anaTimer = null; }
   $("panel").hidden = true; $("loginCard").hidden = false;
 });
@@ -714,8 +733,7 @@ $("renameBtn").addEventListener("click", async () => {
     const j = await api({ action: "renameMe", newUser: $("newUserName").value.trim(), current: $("renPw").value });
     if (j.ok) {
       token = j.token; meUser = j.user;
-      localStorage.setItem("tbka-admin", token);
-      localStorage.setItem("tbka-user", meUser);
+      saveSession();
       $("sideUser").textContent = meUser;
       msg(m, "ok", "✅ Username changed — next time log in as '" + meUser + "'");
       $("newUserName").value = ""; $("renPw").value = "";
@@ -729,7 +747,7 @@ $("changePwBtn").addEventListener("click", async () => {
     const j = await api({ action: "changePassword", current: $("curPw").value, next: $("newPw").value });
     if (j.ok) {
       token = j.token;
-      localStorage.setItem("tbka-admin", token);
+      saveSession();
       msg(m, "ok", "✅ Password changed — next time log in with the new password");
       $("curPw").value = ""; $("newPw").value = "";
     } else msg(m, "bad", "❌ " + (j.error || "Password not changed"));
